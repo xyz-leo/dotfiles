@@ -29,5 +29,5 @@ opt.updatetime = 250
 
 -- Behavior
 opt.mouse = "a"
-opt.clipboard = "unnamedplus"
-opt.wrap = false
+opt.wrap = true
+opt.linebreak = true
