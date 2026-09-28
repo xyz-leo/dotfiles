@@ -14,5 +14,11 @@ return {
     sources = {
       default = { "lsp", "path", "buffer", "snippets" },
     },
+    completion = {
+      -- side window with the selected item's signature/docs (off by default)
+      documentation = { auto_show = true, auto_show_delay_ms = 200 },
+    },
+    -- floating parameter hints while typing inside a call's parentheses
+    signature = { enabled = true },
   },
 }

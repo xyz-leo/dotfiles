@@ -30,4 +30,3 @@ opt.updatetime = 250
 -- Behavior
 opt.mouse = "a"
 opt.wrap = true
-opt.linebreak = true
