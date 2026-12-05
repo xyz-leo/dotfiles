@@ -77,9 +77,16 @@ base linux linux-firmware networkmanager grub sudo vim nano git base-devel
   `gdm`, KDE → `sddm`. None if minimal install.
 - If VirtualBox: `vboxservice` enabled.
 - If KVM/QEMU: `qemu-guest-agent` enabled.
+- If btrfs: `/usr/local/bin/snaptool` (snapshot/rollback helper, see README).
 - If btrfs: `snapper-cleanup.timer` (keeps last `SNAPPER_NUMBER_LIMIT`=10
   snapshots, pre/post every pacman run via snap-pac), `grub-btrfsd` (GRUB
   menu follows new snapshots), `btrfs-scrub@-.timer` (monthly integrity check).
+
+## Files left for the user
+
+- `~/system_summary.md` — what this specific install has and where (generated at install time).
+- `~/system_check.sh` — read-only check that everything is in place (`~/system_check.sh`).
+- `/etc/archinstall-info` — install choices as `KEY=value`, read by the check script.
 
 ## One-line summary
 

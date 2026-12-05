@@ -192,4 +192,174 @@ case "$DETECTED_VIRT" in
     ;;
 esac
 
+write_install_info() {
+  # Machine-readable record of the install choices: system_check.sh reads it
+  # to know what to expect. %q quotes values safely (e.g. spaces in paths).
+  {
+    printf '# Written by dotfiles/archinstall. Read by ~/system_check.sh.\n'
+    printf '%s=%q\n' \
+      INSTALL_DATE "$(date +%F)" \
+      ROOT_FS "$ROOT_FS" BOOT_MODE "$BOOT_MODE" ESP_DIR "$ESP_DIR" \
+      DISK "$DISK" EFI_PART "$EFI_PART" SWAP_PART "$SWAP_PART" \
+      ROOT_PART "$ROOT_PART" HOME_PART "$HOME_PART" \
+      HOSTNAME "$HOSTNAME" USERNAME "$USERNAME" USER_GROUPS "$USER_GROUPS" \
+      LOCALE_LANG "$LOCALE_LANG" LOCALE_REGIONAL "$LOCALE_REGIONAL" \
+      TIMEZONE "$TIMEZONE" KEYMAP_CONSOLE "$KEYMAP_CONSOLE" \
+      KEYMAP_X11_LAYOUT "$KEYMAP_X11_LAYOUT" KEYMAP_X11_MODEL "$KEYMAP_X11_MODEL" \
+      DESKTOP_ENV "$DESKTOP_ENV" DETECTED_VIRT "$DETECTED_VIRT" \
+      BTRFS_MOUNT_OPTS "$BTRFS_MOUNT_OPTS" BTRFS_VM_DIR "$BTRFS_VM_DIR" \
+      SNAPPER_NUMBER_LIMIT "$SNAPPER_NUMBER_LIMIT"
+  } > /etc/archinstall-info
+  chmod 644 /etc/archinstall-info
+}
+
+part_row() {
+  # "| /dev/sda1 | 1G | what | where |" -- size read from the device itself
+  local dev="$1" what="$2" where="$3" size
+  size=$(lsblk -dno SIZE "$dev" 2>/dev/null | tr -d ' ') || size=""
+  echo "| \`$dev\` | ${size:-?} | $what | $where |"
+}
+
+write_summary() {
+  local f="/home/${USERNAME}/system_summary.md"
+  local dm="none"
+  case "$DESKTOP_ENV" in cinnamon) dm=lightdm ;; gnome) dm=gdm ;; kde) dm=sddm ;; esac
+  local efi_file=""
+  if [[ "$BOOT_MODE" == "uefi" ]]; then
+    efi_file=$(find "$ESP_DIR/EFI" -iname '*.efi' 2>/dev/null | head -1) || efi_file=""
+  fi
+
+  {
+    cat <<EOF
+# System summary
+
+Installed on $(date +%F) by dotfiles/archinstall. To verify everything
+below is in place, run:
+
+\`\`\`bash
+~/system_check.sh
+\`\`\`
+
+## Overview
+
+| | |
+|---|---|
+| Hostname | \`$HOSTNAME\` |
+| User | \`$USERNAME\` (groups: $USER_GROUPS — \`wheel\` = sudo) |
+| Desktop | $DESKTOP_ENV (display manager: $dm) |
+| Boot mode | $BOOT_MODE |
+| Root filesystem | $ROOT_FS |
+| Language (LANG) | \`$LOCALE_LANG\` |
+| Formats (date, money, units) | \`$LOCALE_REGIONAL\` |
+| Timezone | \`$TIMEZONE\` |
+| Keyboard | console \`$KEYMAP_CONSOLE\`, graphical \`$KEYMAP_X11_LAYOUT\`/\`$KEYMAP_X11_MODEL\` |
+| Virtualization | $DETECTED_VIRT |
+
+## Disk (\`$DISK\`)
+
+| Partition | Size | What | Mounted at |
+|---|---|---|---|
+EOF
+    [[ "$BOOT_MODE" == "uefi" ]] && part_row "$EFI_PART" "ESP (FAT32): only GRUB's EFI file" "\`$ESP_DIR\`"
+    part_row "$SWAP_PART" "swap" "—"
+    if [[ "$ROOT_FS" == "btrfs" ]]; then
+      part_row "$ROOT_PART" "btrfs, split into subvolumes (below)" "see below"
+    else
+      part_row "$ROOT_PART" "$ROOT_FS root" "\`/\`"
+      [[ -n "$HOME_PART" ]] && part_row "$HOME_PART" "$ROOT_FS home" "\`/home\`"
+    fi
+
+    if [[ "$ROOT_FS" == "btrfs" ]]; then
+      cat <<EOF
+
+## btrfs subvolumes
+
+Mount options: \`$BTRFS_MOUNT_OPTS\`. Only \`@\` is snapshotted, so a rollback
+never touches the others.
+
+| Subvolume | Mounted at | Snapshotted | Notes |
+|---|---|---|---|
+| \`@\` | \`/\` | yes | system, including \`/boot\` (kernel) |
+| \`@home\` | \`/home\` | manual only | your files |
+| \`@log\` | \`/var/log\` | no | logs survive rollbacks |
+| \`@pkg\` | \`/var/cache/pacman/pkg\` | no | downloaded packages |
+| \`@docker\` | \`/var/lib/docker\` | no | images, containers |
+| \`@vm\` | \`$BTRFS_VM_DIR\` | no | copy-on-write off (VM disks) |
+| \`@snapshots\` | \`/.snapshots\` (visible as \`/snapshots\`) | — | snapper's snapshots |
+
+## Snapshots
+
+- Every \`pacman\` run takes a *pre* and a *post* snapshot of \`/\` (snap-pac).
+- The newest $SNAPPER_NUMBER_LIMIT are kept; older ones are deleted daily (snapper-cleanup.timer).
+- Each snapshot appears in GRUB under **Arch Linux snapshots** (grub-btrfsd).
+- \`/home\` is only snapshotted when you ask.
+
+| Task | Command |
+|---|---|
+| See all snapshots | \`sudo snaptool list\` |
+| What did snapshot pair 41/42 change | \`sudo snapper status 41..42\` |
+| Manual snapshot of / | \`sudo snapper create -d "before X"\` |
+| Roll the system back to N | boot it from GRUB (optional), then \`sudo snaptool rollback N\`, reboot |
+| Remove the old system after a rollback | \`sudo snaptool clean\` |
+| Snapshot /home | \`sudo snaptool home-snapshot\` |
+| Get a file back from a /home snapshot | \`sudo snaptool home-open NAME\`, copy it out of \`/run/snaptool/open/NAME\`, \`sudo snaptool home-close NAME\` |
+| Real disk usage | \`sudo btrfs filesystem usage /\` |
+
+Snapshots are on the same disk: they protect against mistakes, not against
+the disk dying. Full explanation: README of dotfiles/archinstall, "btrfs".
+EOF
+    fi
+
+    cat <<EOF
+
+## Where things are
+
+| What | Where |
+|---|---|
+| Kernel + initramfs | \`/boot/vmlinuz-linux\`, \`/boot/initramfs-linux.img\` |
+| GRUB menu | \`/boot/grub/grub.cfg\` (regenerate: \`sudo grub-mkconfig -o /boot/grub/grub.cfg\`) |
+EOF
+    [[ -n "$efi_file" ]] && echo "| GRUB EFI file | \`$efi_file\` |"
+    cat <<EOF
+| Mounts | \`/etc/fstab\` |
+| Initramfs hooks | \`/etc/mkinitcpio.conf\` (rebuild: \`sudo mkinitcpio -P\`) |
+| Locale | \`/etc/locale.conf\`, timezone \`/etc/localtime\` |
+| Console keymap | \`/etc/vconsole.conf\` |
+| sudo rule | \`/etc/sudoers.d/99-wheel\` |
+| Install choices (machine-readable) | \`/etc/archinstall-info\` |
+EOF
+    if [[ "$ROOT_FS" == "btrfs" ]]; then
+      cat <<EOF
+| snapper config | \`/etc/snapper/configs/root\` |
+| snaptool | \`/usr/local/bin/snaptool\` (\`snaptool help\`) |
+EOF
+    fi
+
+    cat <<EOF
+
+## Enabled services
+
+- \`NetworkManager\` — network
+EOF
+    [[ "$dm" != none ]] && echo "- \`$dm\` — login screen"
+    case "$DETECTED_VIRT" in
+      oracle)   echo "- \`vboxservice\` — VirtualBox guest integration" ;;
+      kvm|qemu) echo "- \`qemu-guest-agent\` — QEMU guest integration" ;;
+    esac
+    if [[ "$ROOT_FS" == "btrfs" ]]; then
+      cat <<EOF
+- \`grub-btrfsd\` — adds new snapshots to the GRUB menu
+- \`snapper-cleanup.timer\` — keeps the newest $SNAPPER_NUMBER_LIMIT snapshots
+- \`btrfs-scrub@-.timer\` — monthly check of all data against its checksums
+EOF
+    fi
+  } > "$f"
+  chown "${USERNAME}:" "$f"
+}
+
+log "Writing install info, ~/system_summary.md and ~/system_check.sh"
+write_install_info
+write_summary
+install -m 755 -o "$USERNAME" -g "$(id -gn "$USERNAME")" /root/system_check.sh "/home/${USERNAME}/system_check.sh"
+
 log "Chroot setup finished"

@@ -530,7 +530,12 @@ prepare_chroot() {
   log "Preparing chroot setup"
   cp "$SCRIPT_DIR/config.sh" /mnt/root/config.sh
   cp "$SCRIPT_DIR/chroot-setup.sh" /mnt/root/chroot-setup.sh
+  cp "$SCRIPT_DIR/system_check.sh" /mnt/root/system_check.sh
   chmod +x /mnt/root/chroot-setup.sh
+  # Snapshot/rollback helper for the btrfs layout (see README, "btrfs").
+  if [[ "$ROOT_FS" == "btrfs" ]]; then
+    install -Dm755 "$SCRIPT_DIR/snaptool" /mnt/usr/local/bin/snaptool
+  fi
 
   install -m 600 /dev/null /mnt/root/.archinstall_secrets
   cat > /mnt/root/.archinstall_secrets <<EOF
@@ -543,6 +548,9 @@ DESKTOP_ENV='${DESKTOP_ENV}'
 ROOT_FS='${ROOT_FS}'
 ROOT_PART='${ROOT_PART}'
 ESP_DIR='${ESP_DIR}'
+EFI_PART='${EFI_PART:-}'
+SWAP_PART='${SWAP_PART}'
+HOME_PART='${HOME_PART:-}'
 LOCALE_LANG='${LOCALE_LANG}'
 LOCALE_REGIONAL='${LOCALE_REGIONAL}'
 TIMEZONE='${TIMEZONE}'
@@ -555,7 +563,7 @@ run_chroot() {
 }
 
 cleanup_chroot_files() {
-  rm -f /mnt/root/.archinstall_secrets /mnt/root/config.sh /mnt/root/chroot-setup.sh
+  rm -f /mnt/root/.archinstall_secrets /mnt/root/config.sh /mnt/root/chroot-setup.sh /mnt/root/system_check.sh
 }
 
 main() {
@@ -593,6 +601,7 @@ main() {
 
   echo
   echo "All done. Run 'reboot' when ready."
+  echo "After logging in: read ~/system_summary.md and run ~/system_check.sh"
 }
 
 main "$@"

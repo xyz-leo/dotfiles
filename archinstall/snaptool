@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+# snaptool — everyday helper for the btrfs layout made by archinstall.sh.
+# Installed to /usr/local/bin/snaptool on btrfs installs. Run `snaptool help`.
+#
+# Layout it expects (all subvolumes are direct children of the top level):
+#   @ -> /   @home -> /home   @snapshots -> /.snapshots (snapper)   ...
+#
+# Nothing here is special magic: every command is the manual btrfs procedure
+# from the README, plus checks. The key idea is the "top level" of the
+# filesystem (subvolid=5): mounting it shows @, @home, @snapshots, ... side by
+# side as plain folders, which is where subvolumes get renamed/created.
+
+set -euo pipefail
+
+TOP=/run/snaptool/top          # temporary top-level mount (gone on reboot)
+OPEN_DIR=/run/snaptool/open    # where home-open mounts /home snapshots
+
+die()  { echo "snaptool: $*" >&2; exit 1; }
+info() { echo "==> $*"; }
+
+usage() {
+  cat <<'EOF'
+Usage: sudo snaptool <command> [args]
+
+System (/) — snapshots are taken automatically by snapper on every pacman run
+  list                 show system snapshots, /home snapshots and leftovers
+  rollback <N>         make system snapshot N the new /, then reboot.
+                       The current system is kept as @broken-<date>.
+  clean                delete @broken-* leftovers (after a rollback, once
+                       the restored system works)
+
+/home — never snapshotted automatically
+  home-snapshot        take a read-only snapshot of /home now
+  home-open <NAME>     mount snapshot NAME read-only at /run/snaptool/open/NAME
+                       to browse it / copy files back
+  home-close <NAME>    unmount it again
+  home-delete <NAME>   delete snapshot NAME
+
+NAME is shown by `snaptool list`, e.g. @home-20261205-143000.
+EOF
+}
+
+need_root() { [[ $EUID -eq 0 ]] || die "run it with sudo"; }
+
+confirm() {
+  local ans
+  read -rp "$1 [y/N]: " ans
+  [[ "$ans" =~ ^[Yy]$ ]] || { echo "Aborted."; exit 1; }
+}
+
+# The btrfs partition. Found through /home, which is always the @home
+# subvolume -- even when booted into a snapshot, where / is an overlay.
+btrfs_dev() {
+  [[ "$(findmnt -no FSTYPE /home 2>/dev/null)" == "btrfs" ]] \
+    || die "/home is not a mounted btrfs subvolume -- not the layout snaptool expects"
+  local src
+  src=$(findmnt -no SOURCE /home)
+  echo "${src%%\[*}"   # "/dev/sda3[/@home]" -> "/dev/sda3"
+}
+
+unmount_top() {
+  umount "$TOP" 2>/dev/null || true
+  rmdir "$TOP" 2>/dev/null || true
+}
+
+mount_top() {
+  mkdir -p "$TOP"
+  mountpoint -q "$TOP" && die "$TOP is already mounted (is another snaptool running?)"
+  mount -o subvolid=5 "$(btrfs_dev)" "$TOP"
+  trap unmount_top EXIT
+}
+
+# Names of top-level subvolumes matching a glob, one per line, sorted.
+top_entries() {
+  find "$TOP" -mindepth 1 -maxdepth 1 -name "$1" -printf '%f\n' | sort
+}
+
+valid_home_name() {
+  [[ "$1" =~ ^@home-[0-9]{8}-[0-9]{6}$ ]] || die "'$1' is not a /home snapshot name (see: snaptool list)"
+}
+
+cmd_list() {
+  mount_top
+  info "System snapshots (snapper)"
+  # Fallback: snapper may not work while booted into a snapshot (overlay /);
+  # the numbered folders in @snapshots are the same snapshots, minus details.
+  if ! snapper -c root list 2>/dev/null; then
+    echo "  (snapper unavailable here -- raw snapshot numbers:)"
+    find "$TOP/@snapshots" -mindepth 1 -maxdepth 1 -printf '  %f\n' | sort -n
+  fi
+  echo
+  info "/home snapshots"
+  top_entries '@home-*' | sed 's/^/  /' | grep . || echo "  (none)"
+
+  local broken
+  broken=$(top_entries '@broken-*')
+  if [[ -n "$broken" ]]; then
+    echo
+    info "Rollback leftovers (remove with: sudo snaptool clean)"
+    sed 's/^/  /' <<<"$broken"
+  fi
+}
+
+cmd_rollback() {
+  local n="${1:-}"
+  [[ "$n" =~ ^[0-9]+$ ]] || die "usage: snaptool rollback <N>  (N from: snaptool list)"
+  [[ "$n" != 0 ]] || die "0 is the current system, not a snapshot"
+
+  mount_top
+  local snap="$TOP/@snapshots/$n/snapshot"
+  [[ -d "$snap" ]] || die "snapshot $n not found (see: snaptool list)"
+  [[ -e "$TOP/@new" ]] && die "a previous rollback was interrupted: $TOP/@new exists -- inspect/delete it first"
+
+  local broken
+  broken="@broken-$(date +%Y%m%d-%H%M%S)"
+  local desc
+  desc=$(snapper --csvout --no-headers --separator '|' -c root list \
+           --columns number,date,description 2>/dev/null \
+         | awk -F'|' -v n="$n" '$1+0==n {print $2" — "$3}') || true
+
+  echo "Rollback plan:"
+  echo "  snapshot $n (${desc:-no description}) becomes the new /"
+  echo "  the current system is kept as $broken (undo/inspect possible)"
+  echo "  /home, logs, package cache, Docker and VMs are not touched"
+  confirm "Continue?"
+
+  # Build the new @ first, then swap with two renames: there is never a
+  # moment without an @ unless the machine dies between the two mv's.
+  btrfs subvolume snapshot "$snap" "$TOP/@new"
+  mv "$TOP/@" "$TOP/$broken"
+  mv "$TOP/@new" "$TOP/@"
+
+  echo
+  info "Done. Reboot now (normal GRUB entry) to start snapshot $n's system."
+  echo "    Once it works: sudo snaptool clean"
+}
+
+cmd_clean() {
+  mount_top
+  local list
+  list=$(top_entries '@broken-*')
+  [[ -n "$list" ]] || { echo "Nothing to clean."; return 0; }
+
+  # Right after a rollback (before rebooting) the running system IS the
+  # newest @broken-*. Compare subvolume ids to refuse deleting it.
+  local current_id=""
+  current_id=$(btrfs inspect-internal rootid / 2>/dev/null) || true
+
+  local b
+  while read -r b; do
+    if [[ -n "$current_id" && "$(btrfs inspect-internal rootid "$TOP/$b")" == "$current_id" ]]; then
+      die "$b is the system running right now -- reboot first, then run clean again"
+    fi
+  done <<<"$list"
+
+  echo "Will delete:"
+  sed 's/^/  /' <<<"$list"
+  confirm "Delete these permanently?"
+  while read -r b; do
+    # --recursive: systemd creates small nested subvolumes inside @
+    # (e.g. /var/lib/machines); they'd block a plain delete.
+    btrfs subvolume delete --recursive "$TOP/$b"
+  done <<<"$list"
+}
+
+cmd_home_snapshot() {
+  mount_top
+  local name
+  name="@home-$(date +%Y%m%d-%H%M%S)"
+  btrfs subvolume snapshot -r "$TOP/@home" "$TOP/$name"
+  info "Created $name"
+  echo "    Browse it: sudo snaptool home-open $name"
+}
+
+cmd_home_open() {
+  local name="${1:-}"
+  valid_home_name "$name"
+  local dir="$OPEN_DIR/$name"
+  mountpoint -q "$dir" && { echo "Already open at $dir"; return 0; }
+  mkdir -p "$dir"
+  mount -o ro,subvol="/$name" "$(btrfs_dev)" "$dir" \
+    || { rmdir "$dir"; die "could not mount $name (see: snaptool list)"; }
+  info "Opened read-only at $dir"
+  echo "    Copy files back, e.g.: cp -a $dir/$SUDO_USER_HINT/some/file ~/some/file"
+  echo "    When done: sudo snaptool home-close $name"
+}
+
+cmd_home_close() {
+  local name="${1:-}"
+  valid_home_name "$name"
+  local dir="$OPEN_DIR/$name"
+  mountpoint -q "$dir" || die "$name is not open"
+  umount "$dir"
+  rmdir "$dir"
+  info "Closed $name"
+}
+
+cmd_home_delete() {
+  local name="${1:-}"
+  valid_home_name "$name"
+  mountpoint -q "$OPEN_DIR/$name" && die "$name is open -- run: sudo snaptool home-close $name"
+  mount_top
+  [[ -d "$TOP/$name" ]] || die "$name not found (see: snaptool list)"
+  confirm "Delete $name permanently?"
+  btrfs subvolume delete "$TOP/$name"
+}
+
+main() {
+  local cmd="${1:-help}"
+  shift || true
+  SUDO_USER_HINT="${SUDO_USER:-<user>}"
+
+  case "$cmd" in
+    help|-h|--help) usage; return 0 ;;
+  esac
+  need_root
+
+  case "$cmd" in
+    list)           cmd_list ;;
+    rollback)       cmd_rollback "$@" ;;
+    clean)          cmd_clean ;;
+    home-snapshot)  cmd_home_snapshot ;;
+    home-open)      cmd_home_open "$@" ;;
+    home-close)     cmd_home_close "$@" ;;
+    home-delete)    cmd_home_delete "$@" ;;
+    *) usage >&2; exit 1 ;;
+  esac
+}
+
+main "$@"

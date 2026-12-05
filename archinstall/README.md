@@ -7,14 +7,17 @@ on both a VirtualBox VM and real hardware.
 
 | File | Runs where | Role |
 |---|---|---|
-| `config.sh` | sourced by both scripts | Every tunable: disk, partition sizes, hostname, user, locale, keymap, timezone, desktop environment |
-| `archinstall.sh` | live ISO, as root | **Stage 1** — partitions, formats, mounts, pacstraps the base system, then hands off to stage 2 |
-| `chroot-setup.sh` | inside `arch-chroot`, launched automatically by stage 1 | **Stage 2** — locale, hostname, users, sudo, bootloader, desktop environment, VM guest services |
+| `config.sh` | sourced by both scripts | Every tunable: disk, partition sizes, filesystem, btrfs options, hostname, user, locale presets, keymap, timezone, desktop environment |
+| `archinstall.sh` | live ISO, as root | **Stage 1** — prompts, partitions, formats (ext4 or btrfs + subvolumes), mounts, pacstraps the base system, then hands off to stage 2 |
+| `chroot-setup.sh` | inside `arch-chroot`, launched automatically by stage 1 | **Stage 2** — locale, hostname, users, sudo, btrfs/snapper setup, bootloader, desktop environment, VM guest services, writes the post-install summary |
+| `snaptool` | installed to `/usr/local/bin` on btrfs installs | Snapshot / rollback / `/home` snapshot helper — see [btrfs](#btrfs) |
+| `system_check.sh` | copied to `~/` of the new user | Read-only check that the installed system matches what was chosen — see [After installing](#after-installing) |
+| `what_is_installed.md` | docs | What the scripts install/configure, option by option |
 
 You never run `chroot-setup.sh` by hand. `archinstall.sh` copies it (plus
-`config.sh` and a throwaway passwords file) into the freshly-installed system
-and executes it via `arch-chroot`, then deletes those temporary files once
-it's done.
+`config.sh`, `system_check.sh` and a throwaway passwords file) into the
+freshly-installed system and executes it via `arch-chroot`, then deletes
+those temporary files once it's done.
 
 ## Flow
 
@@ -33,6 +36,7 @@ Live ISO (root)
       ├─ (optional) refresh archlinux-keyring
       ├─ pacstrap: base + microcode + desktop + virt packages
       ├─ genfstab (btrfs: subvolid= stripped)
+      ├─ copy stage-2 files (+ btrfs: snaptool → /usr/local/bin)
       └─ arch-chroot /mnt → chroot-setup.sh
               ├─ timezone, locale, keymap, hostname
               ├─ enable NetworkManager
@@ -41,7 +45,9 @@ Live ISO (root)
               │    enable snapper-cleanup / grub-btrfsd / monthly scrub
               ├─ grub-install + grub-mkconfig
               ├─ enable display manager: LightDM/GDM/SDDM (if configured)
-              └─ enable VM guest services (if detected)
+              ├─ enable VM guest services (if detected)
+              └─ write /etc/archinstall-info, ~/system_summary.md,
+                   copy ~/system_check.sh
  └─ unmount → done, reboot
 ```
 
@@ -59,7 +65,7 @@ Live ISO (root)
 
 ## Usage
 
-1. Get the three files into the live environment. Most simple way is to git clone this repo (`git clone https://github.com/xyz-leo/dotfiles`).
+1. Get the files into the live environment. Most simple way is to git clone this repo (`git clone https://github.com/xyz-leo/dotfiles`).
    Or run a quick HTTP server on your host, then `curl` the files from the VM.
 
    If you will be running on the host, in this directory:
@@ -70,18 +76,17 @@ Live ISO (root)
    In the live VM:
    ```bash
    mkdir -p /root/archinstall && cd /root/archinstall
-   for f in config.sh archinstall.sh chroot-setup.sh; do
+   for f in config.sh archinstall.sh chroot-setup.sh snaptool system_check.sh; do
      curl -O http://your_ip:8000/$f
    done
-   chmod +x archinstall.sh chroot-setup.sh
+   chmod +x archinstall.sh chroot-setup.sh snaptool system_check.sh
    ```
    Replace `your_ip` with the host's address as seen from the VM:
    - **NAT** (VirtualBox default): `10.0.2.2`
    - **Bridged**: the host's real LAN IP (`ip addr` on the host)
 
-1. Review/edit `config.sh` for this install.
-2. `chmod +x archinstall.sh chroot-setup.sh`
-3. `./archinstall.sh`
+2. Review/edit `config.sh` for this install.
+3. `./archinstall.sh` (as root; with git clone the files are already executable)
 4. Answer the prompts as they come:
    - **Install type**: `0` for minimal (no desktop environment), `1`
      Cinnamon, `2` GNOME (full), `3` KDE Plasma (full). Defaults to whatever
@@ -107,11 +112,28 @@ Live ISO (root)
 5. Read the printed plan carefully, type `yes` to confirm — **this erases the
    target disk**.
 6. When it prints "All done", `reboot`.
+7. Log in, read `~/system_summary.md` and run `~/system_check.sh`.
 
 All of the above prompts are skipped entirely if `AUTO_CONFIRM=true` in
 `config.sh` — the install then runs unattended using `config.sh`'s values
-as-is (`DESKTOP_ENV` and `SEPARATE_HOME`/`ROOT_SIZE_MIB` untouched, keyring
-not refreshed, boot mode defaults to UEFI).
+as-is (`DESKTOP_ENV`, `ROOT_FS`, `LOCALE_*`/`TIMEZONE` and
+`SEPARATE_HOME`/`ROOT_SIZE_MIB` untouched, keyring not refreshed, boot mode
+defaults to UEFI).
+
+## After installing
+
+Three things are left behind to tell you what you have:
+
+| File | What it is |
+|---|---|
+| `~/system_summary.md` | Generated for **this** install: your choices (locale, timezone, desktop…), partitions with sizes, btrfs subvolumes and snapshot policy, where the kernel/GRUB/configs live, enabled services, and (btrfs) the snaptool cheat sheet |
+| `~/system_check.sh` | Run it (`~/system_check.sh`, it asks for sudo by itself). Read-only: checks boot mode, ESP, kernel location, filesystem, swap, every btrfs subvolume and its mount, no-CoW on `@vm`, snapper settings, initramfs hooks, GRUB snapshot menu, services, hostname, timezone, locale, keymap, user/sudo. Prints ✔/✘/! with the path checked, ends with a pass/fail count (exit code 1 if anything failed) |
+| `/etc/archinstall-info` | The install choices as `KEY=value` lines; `system_check.sh` reads it to know what to expect |
+
+Run the check right after the first boot, and again whenever something looks
+off. A `!` warning about "no snapshots yet" is normal until the first
+`pacman` command. Booted into a snapshot from GRUB, it warns that `/` is an
+overlay and marks the checks that differ there.
 
 ## Key `config.sh` options
 
@@ -178,54 +200,100 @@ grub-btrfs-overlayfs`) instead of Arch's default systemd ones: the
 read-only snapshot so it can boot normally — only runs in the busybox
 initramfs.
 
-### Day to day
+### snaptool (the helper)
+
+btrfs installs get `/usr/local/bin/snaptool`, which wraps every procedure
+below into one command each. `snaptool help` prints this list.
+
+| Command | What it does |
+|---|---|
+| `sudo snaptool list` | System snapshots (snapper), `/home` snapshots, rollback leftovers |
+| `sudo snaptool rollback <N>` | Makes system snapshot `N` the new `/` (asks first); current system kept as `@broken-<date>` |
+| `sudo snaptool clean` | Deletes the `@broken-*` leftovers (refuses if you haven't rebooted yet) |
+| `sudo snaptool home-snapshot` | Read-only snapshot of `/home` right now |
+| `sudo snaptool home-open <NAME>` | Mounts that snapshot read-only at `/run/snaptool/open/<NAME>` |
+| `sudo snaptool home-close <NAME>` | Unmounts it |
+| `sudo snaptool home-delete <NAME>` | Deletes that `/home` snapshot |
+
+Other useful commands:
 
 ```bash
-sudo snapper list                 # snapshots (numbers, pre/post pairs, dates)
 sudo snapper status 41..42        # files changed between two snapshots
-sudo snapper create -d "before X" # manual snapshot of /
+sudo snapper create -d "before X" # manual snapshot of / (before risky changes)
 sudo btrfs filesystem usage /     # real disk usage (df lies a bit on btrfs)
 ```
 
 ### Rolling back after a bad update
 
 1. Reboot. In GRUB pick **Arch Linux snapshots** → the *pre* snapshot from
-   before the bad update. It boots with a RAM overlay: it works normally, but
-   nothing you change there survives a reboot.
-2. Confirm things work, then make that snapshot the real `/`:
+   before the bad update (its number is in the entry). It boots with a RAM
+   overlay: it works normally, but nothing you change there survives a
+   reboot. (If the system still boots normally, you can skip this step and
+   find the number with `sudo snaptool list`.)
+2. Make it permanent:
    ```bash
-   DEV=$(findmnt -no SOURCE /home | sed 's/\[.*//')  # the btrfs partition
-   sudo mount -o subvolid=5 "$DEV" /mnt             # top level: shows @, @home, ...
-   sudo mv /mnt/@ /mnt/@broken
-   sudo btrfs subvolume snapshot /mnt/@snapshots/<N>/snapshot /mnt/@
-   sudo umount /mnt
-   sudo reboot
+   sudo snaptool rollback <N>
+   sudo reboot                   # normal GRUB entry
    ```
-   `<N>` is the snapshot number shown in GRUB / `snapper list`.
-3. Once the restored system is fine, delete the broken one:
+3. Once the restored system works:
    ```bash
-   sudo mount -o subvolid=5 "$DEV" /mnt
-   sudo btrfs subvolume delete --recursive /mnt/@broken
-   sudo umount /mnt
+   sudo snaptool clean
    ```
 
 The kernel comes back together with everything else, since `/boot` is part
 of `@`. `/home`, logs, package cache, Docker and VMs are untouched.
 
-### Snapshotting /home (manual)
+Changed your mind before `clean`? The old system is still there as
+`@broken-<date>`; roll back to it with the manual steps below, using that
+name instead of the snapshot.
 
-`/home` is not snapshotted automatically. To take one by hand:
+### Snapshotting /home and restoring files
+
+`/home` is never snapshotted automatically. Take one before anything risky:
 
 ```bash
-DEV=$(findmnt -no SOURCE /home | sed 's/\[.*//')
-sudo mount -o subvolid=5 "$DEV" /mnt
-sudo btrfs subvolume snapshot -r /mnt/@home /mnt/@home-$(date +%F)
-sudo umount /mnt
+sudo snaptool home-snapshot                       # -> @home-20261205-143000
+sudo snaptool list                                # all /home snapshots
+sudo snaptool home-open @home-20261205-143000     # browse it, read-only
+cp -a /run/snaptool/open/@home-20261205-143000/<user>/Documents/file ~/Documents/
+sudo snaptool home-close @home-20261205-143000
+sudo snaptool home-delete @home-20261205-143000   # when no longer needed
 ```
 
-Restoring a single file: mount the top level the same way and copy it out of
-`/mnt/@home-YYYY-MM-DD/...`. The `@vm` subvolume is separate, so VM images
-are never inside these snapshots.
+Snapshots live on the same disk: they protect against mistakes (deleted
+files, bad updates), **not** against the disk dying — that needs a backup to
+another disk.
+
+The `@vm` subvolume is separate, so VM images are never inside `/home`
+snapshots.
+
+### What snaptool does underneath (manual way)
+
+Useful if snaptool itself is unavailable (e.g. from the Arch live ISO —
+there, use the partition name instead of `$DEV` and mount `/dev/...`
+directly).
+
+The trick is the **top level** of the filesystem (`subvolid=5`): mounted
+somewhere, it shows `@`, `@home`, `@snapshots`, … as plain folders, and
+subvolumes can be created/renamed there.
+
+```bash
+DEV=$(findmnt -no SOURCE /home | sed 's/\[.*//')   # the btrfs partition
+sudo mount -o subvolid=5 "$DEV" /mnt              # top level
+
+# rollback to snapshot N
+sudo btrfs subvolume snapshot /mnt/@snapshots/<N>/snapshot /mnt/@new
+sudo mv /mnt/@ /mnt/@broken-$(date +%Y%m%d-%H%M%S)
+sudo mv /mnt/@new /mnt/@
+# (reboot, then) clean
+sudo btrfs subvolume delete --recursive /mnt/@broken-<date>
+
+# /home snapshot / delete
+sudo btrfs subvolume snapshot -r /mnt/@home /mnt/@home-$(date +%Y%m%d-%H%M%S)
+sudo btrfs subvolume delete /mnt/@home-<date>
+
+sudo umount /mnt
+```
 
 ## Status
 
@@ -233,6 +301,11 @@ Verified end-to-end in a VirtualBox VM, both `DESKTOP_ENV=cinnamon` and
 `DESKTOP_ENV=none`, both with and without the keyring-update prompt: boots
 cleanly, no repeat of the initrd-hang issue seen during the manual install.
 
-Not yet exercised: `ROOT_FS=btrfs` (UEFI and BIOS), the multi-disk selection prompt, `SWAP_MODE=fixed`,
+btrfs on BIOS (VirtualBox): install, subvolumes, snapper pre/post
+snapshots, GRUB snapshot menu, booting a snapshot and the manual rollback all
+verified.
+
+Not yet exercised: btrfs on UEFI, `snaptool`, `system_check.sh` and
+`~/system_summary.md` in a real install, the locale prompt, the multi-disk selection prompt, `SWAP_MODE=fixed`,
 `SEPARATE_HOME=true`, `DESKTOP_ENV=gnome`/`kde`, and real bare-metal
 hardware.
