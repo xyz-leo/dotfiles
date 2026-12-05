@@ -305,6 +305,24 @@ never touches the others.
 | Get a file back from a /home snapshot | \`sudo snaptool home-open NAME\`, copy it out of \`/run/snaptool/open/NAME\`, \`sudo snaptool home-close NAME\` |
 | Real disk usage | \`sudo btrfs filesystem usage /\` |
 
+Which snapshot to roll back to: the **pre** one of the pacman run that broke
+things. \`snaptool list\` (and the GRUB entries) show each snapshot's type
+(\`pre\` = before the command, \`post\` = after it, \`single\` = manual), date
+and the pacman command. Numbers alone don't tell: a manual snapshot shifts
+the odd/even pattern.
+
+Rolling back: if the system still works, run \`sudo snaptool rollback N\` from
+it and reboot. If it doesn't boot, pick the pre snapshot under **Arch Linux
+snapshots** in GRUB first (changes there are lost on reboot), run the same
+command from inside it, then reboot into the normal entry. Afterwards
+\`sudo snaptool clean\`.
+
+**About snaptool:** it is not an Arch package. It is a small bash script from
+dotfiles/archinstall (\`archinstall/snaptool\`), installed to
+\`/usr/local/bin/snaptool\`, that only runs standard \`btrfs\`/\`snapper\`/\`mount\`
+commands. The README ("What snaptool does underneath") has the same steps by
+hand, e.g. for the Arch live ISO when this system won't boot at all.
+
 Snapshots are on the same disk: they protect against mistakes, not against
 the disk dying. Full explanation: README of dotfiles/archinstall, "btrfs".
 EOF

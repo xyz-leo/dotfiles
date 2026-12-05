@@ -205,6 +205,12 @@ initramfs.
 btrfs installs get `/usr/local/bin/snaptool`, which wraps every procedure
 below into one command each. `snaptool help` prints this list.
 
+snaptool is **not** an Arch package: it's the `snaptool` bash script in this
+folder, written for this exact layout. It only runs standard
+`btrfs`/`snapper`/`mount`/`mv` commands — the manual equivalent is in
+[What snaptool does underneath](#what-snaptool-does-underneath-manual-way).
+Change the subvolume layout and it must be re-tested.
+
 | Command | What it does |
 |---|---|
 | `sudo snaptool list` | System snapshots (snapper), `/home` snapshots, rollback leftovers |
@@ -224,6 +230,14 @@ sudo btrfs filesystem usage /     # real disk usage (df lies a bit on btrfs)
 ```
 
 ### Rolling back after a bad update
+
+**Which snapshot?** The **pre** snapshot of the pacman run that broke
+things. `sudo snaptool list` shows a Type column (`pre` = before the
+command, `post` = after it, its `Pre#` points to the partner, `single` =
+manual snapshot), the date (UTC) and the pacman command; GRUB's snapshot
+entries show the same. Don't go by odd/even numbers: a manual snapshot
+shifts the pattern. Booted into a snapshot, snapper can't run, so
+`snaptool list` reads the same data from each snapshot's `info.xml`.
 
 1. Reboot. In GRUB pick **Arch Linux snapshots** → the *pre* snapshot from
    before the bad update (its number is in the entry). It boots with a RAM
