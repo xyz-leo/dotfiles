@@ -537,8 +537,8 @@ prepare_chroot() {
     install -Dm755 "$SCRIPT_DIR/snaptool" /mnt/usr/local/bin/snaptool
   fi
 
-  install -m 600 /dev/null /mnt/root/.archinstall_secrets
-  cat > /mnt/root/.archinstall_secrets <<EOF
+  install -m 600 /dev/null /mnt/root/.arch-bootstrap_secrets
+  cat > /mnt/root/.arch-bootstrap_secrets <<EOF
 ROOT_PASSWORD='${ROOT_PASSWORD}'
 USER_PASSWORD='${USER_PASSWORD}'
 DETECTED_VIRT='${DETECTED_VIRT}'
@@ -563,7 +563,7 @@ run_chroot() {
 }
 
 cleanup_chroot_files() {
-  rm -f /mnt/root/.archinstall_secrets /mnt/root/config.sh /mnt/root/chroot-setup.sh /mnt/root/system_check.sh
+  rm -f /mnt/root/.arch-bootstrap_secrets /mnt/root/config.sh /mnt/root/chroot-setup.sh /mnt/root/system_check.sh
 }
 
 main() {

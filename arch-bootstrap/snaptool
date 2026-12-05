@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# snaptool — everyday helper for the btrfs layout made by archinstall.sh.
+# snaptool — everyday helper for the btrfs layout made by install.sh.
 # Installed to /usr/local/bin/snaptool on btrfs installs. Run `snaptool help`.
 #
 # Layout it expects (all subvolumes are direct children of the top level):

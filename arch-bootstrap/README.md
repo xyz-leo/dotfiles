@@ -1,4 +1,9 @@
-# Arch Linux Automated Install
+# arch-bootstrap
+
+Takes an empty disk to a working Arch Linux system (optionally on btrfs with
+bootable snapshots). Not related to Arch's official `archinstall` installer
+that ships on the ISO: this one is started with `./install.sh` from this
+folder.
 
 Two-stage bash automation of the manual Arch Linux install documented in the README file — parametrized so the same scripts work
 on both a VirtualBox VM and real hardware.
@@ -8,13 +13,13 @@ on both a VirtualBox VM and real hardware.
 | File | Runs where | Role |
 |---|---|---|
 | `config.sh` | sourced by both scripts | Every tunable: disk, partition sizes, filesystem, btrfs options, hostname, user, locale presets, keymap, timezone, desktop environment |
-| `archinstall.sh` | live ISO, as root | **Stage 1** — prompts, partitions, formats (ext4 or btrfs + subvolumes), mounts, pacstraps the base system, then hands off to stage 2 |
+| `install.sh` | live ISO, as root | **Stage 1** — prompts, partitions, formats (ext4 or btrfs + subvolumes), mounts, pacstraps the base system, then hands off to stage 2 |
 | `chroot-setup.sh` | inside `arch-chroot`, launched automatically by stage 1 | **Stage 2** — locale, hostname, users, sudo, btrfs/snapper setup, bootloader, desktop environment, VM guest services, writes the post-install summary |
 | `snaptool` | installed to `/usr/local/bin` on btrfs installs | Snapshot / rollback / `/home` snapshot helper — see [btrfs](#btrfs) |
 | `system_check.sh` | copied to `~/` of the new user | Read-only check that the installed system matches what was chosen — see [After installing](#after-installing) |
 | `what_is_installed.md` | docs | What the scripts install/configure, option by option |
 
-You never run `chroot-setup.sh` by hand. `archinstall.sh` copies it (plus
+You never run `chroot-setup.sh` by hand. `install.sh` copies it (plus
 `config.sh`, `system_check.sh` and a throwaway passwords file) into the
 freshly-installed system and executes it via `arch-chroot`, then deletes
 those temporary files once it's done.
@@ -23,7 +28,7 @@ those temporary files once it's done.
 
 ```
 Live ISO (root)
- └─ archinstall.sh
+ └─ install.sh
       ├─ sanity checks: root / internet
       ├─ prompt: minimal or desktop-environment install (Cinnamon/GNOME/KDE)
       ├─ prompt: locale/timezone (config values or pt_BR + São Paulo)
@@ -46,7 +51,7 @@ Live ISO (root)
               ├─ grub-install + grub-mkconfig
               ├─ enable display manager: LightDM/GDM/SDDM (if configured)
               ├─ enable VM guest services (if detected)
-              └─ write /etc/archinstall-info, ~/system_summary.md,
+              └─ write /etc/arch-bootstrap-info, ~/system_summary.md,
                    copy ~/system_check.sh
  └─ unmount → done, reboot
 ```
@@ -65,7 +70,11 @@ Live ISO (root)
 
 ## Usage
 
-1. Get the files into the live environment. Most simple way is to git clone this repo (`git clone https://github.com/xyz-leo/dotfiles`).
+1. Get the files into the live environment. Most simple way is to git clone this repo and enter this folder:
+   ```bash
+   git clone https://github.com/xyz-leo/dotfiles
+   cd dotfiles/arch-bootstrap
+   ```
    Or run a quick HTTP server on your host, then `curl` the files from the VM.
 
    If you will be running on the host, in this directory:
@@ -75,18 +84,18 @@ Live ISO (root)
 
    In the live VM:
    ```bash
-   mkdir -p /root/archinstall && cd /root/archinstall
-   for f in config.sh archinstall.sh chroot-setup.sh snaptool system_check.sh; do
+   mkdir -p /root/arch-bootstrap && cd /root/arch-bootstrap
+   for f in config.sh install.sh chroot-setup.sh snaptool system_check.sh; do
      curl -O http://your_ip:8000/$f
    done
-   chmod +x archinstall.sh chroot-setup.sh snaptool system_check.sh
+   chmod +x install.sh chroot-setup.sh snaptool system_check.sh
    ```
    Replace `your_ip` with the host's address as seen from the VM:
    - **NAT** (VirtualBox default): `10.0.2.2`
    - **Bridged**: the host's real LAN IP (`ip addr` on the host)
 
 2. Review/edit `config.sh` for this install.
-3. `./archinstall.sh` (as root; with git clone the files are already executable)
+3. `./install.sh` (as root; with git clone the files are already executable)
 4. Answer the prompts as they come:
    - **Install type**: `0` for minimal (no desktop environment), `1`
      Cinnamon, `2` GNOME (full), `3` KDE Plasma (full). Defaults to whatever
@@ -128,7 +137,7 @@ Three things are left behind to tell you what you have:
 |---|---|
 | `~/system_summary.md` | Generated for **this** install: your choices (locale, timezone, desktop…), partitions with sizes, btrfs subvolumes and snapshot policy, where the kernel/GRUB/configs live, enabled services, and (btrfs) the snaptool cheat sheet |
 | `~/system_check.sh` | Run it (`~/system_check.sh`, it asks for sudo by itself). Read-only: checks boot mode, ESP, kernel location, filesystem, swap, every btrfs subvolume and its mount, no-CoW on `@vm`, snapper settings, initramfs hooks, GRUB snapshot menu, services, hostname, timezone, locale, keymap, user/sudo. Prints ✔/✘/! with the path checked, ends with a pass/fail count (exit code 1 if anything failed) |
-| `/etc/archinstall-info` | The install choices as `KEY=value` lines; `system_check.sh` reads it to know what to expect |
+| `/etc/arch-bootstrap-info` | The install choices as `KEY=value` lines; `system_check.sh` reads it to know what to expect |
 
 Run the check right after the first boot, and again whenever something looks
 off. A `!` warning about "no snapshots yet" is normal until the first

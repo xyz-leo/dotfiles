@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Stage 2 — executed inside arch-chroot by archinstall.sh. Not meant to be run standalone.
+# Stage 2 — executed inside arch-chroot by install.sh. Not meant to be run standalone.
 
 set -euo pipefail
 
 cd /root
 source ./config.sh
-source ./.archinstall_secrets
+source ./.arch-bootstrap_secrets
 
 log() { echo -e "\n==> $*"; }
 err() { echo "ERROR: $*" >&2; }
@@ -196,7 +196,7 @@ write_install_info() {
   # Machine-readable record of the install choices: system_check.sh reads it
   # to know what to expect. %q quotes values safely (e.g. spaces in paths).
   {
-    printf '# Written by dotfiles/archinstall. Read by ~/system_check.sh.\n'
+    printf '# Written by arch-bootstrap. Read by ~/system_check.sh.\n'
     printf '%s=%q\n' \
       INSTALL_DATE "$(date +%F)" \
       ROOT_FS "$ROOT_FS" BOOT_MODE "$BOOT_MODE" ESP_DIR "$ESP_DIR" \
@@ -209,8 +209,8 @@ write_install_info() {
       DESKTOP_ENV "$DESKTOP_ENV" DETECTED_VIRT "$DETECTED_VIRT" \
       BTRFS_MOUNT_OPTS "$BTRFS_MOUNT_OPTS" BTRFS_VM_DIR "$BTRFS_VM_DIR" \
       SNAPPER_NUMBER_LIMIT "$SNAPPER_NUMBER_LIMIT"
-  } > /etc/archinstall-info
-  chmod 644 /etc/archinstall-info
+  } > /etc/arch-bootstrap-info
+  chmod 644 /etc/arch-bootstrap-info
 }
 
 part_row() {
@@ -233,7 +233,7 @@ write_summary() {
     cat <<EOF
 # System summary
 
-Installed on $(date +%F) by dotfiles/archinstall. To verify everything
+Installed on $(date +%F) by arch-bootstrap. To verify everything
 below is in place, run:
 
 \`\`\`bash
@@ -318,13 +318,13 @@ command from inside it, then reboot into the normal entry. Afterwards
 \`sudo snaptool clean\`.
 
 **About snaptool:** it is not an Arch package. It is a small bash script from
-dotfiles/archinstall (\`archinstall/snaptool\`), installed to
+arch-bootstrap (\`arch-bootstrap/snaptool\`), installed to
 \`/usr/local/bin/snaptool\`, that only runs standard \`btrfs\`/\`snapper\`/\`mount\`
 commands. The README ("What snaptool does underneath") has the same steps by
 hand, e.g. for the Arch live ISO when this system won't boot at all.
 
 Snapshots are on the same disk: they protect against mistakes, not against
-the disk dying. Full explanation: README of dotfiles/archinstall, "btrfs".
+the disk dying. Full explanation: README of arch-bootstrap, "btrfs".
 EOF
     fi
 
@@ -344,7 +344,7 @@ EOF
 | Locale | \`/etc/locale.conf\`, timezone \`/etc/localtime\` |
 | Console keymap | \`/etc/vconsole.conf\` |
 | sudo rule | \`/etc/sudoers.d/99-wheel\` |
-| Install choices (machine-readable) | \`/etc/archinstall-info\` |
+| Install choices (machine-readable) | \`/etc/arch-bootstrap-info\` |
 EOF
     if [[ "$ROOT_FS" == "btrfs" ]]; then
       cat <<EOF

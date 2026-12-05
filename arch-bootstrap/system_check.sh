@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# system_check.sh — verifies an install made by dotfiles/archinstall.
+# system_check.sh — verifies an install made by arch-bootstrap.
 # Copied to the user's home at install time. Read-only: it changes nothing.
-# Expected values come from /etc/archinstall-info (written by the installer).
+# Expected values come from /etc/arch-bootstrap-info (written by the installer).
 #
 #   ~/system_check.sh        (re-runs itself with sudo; some checks need root)
 
@@ -11,8 +11,8 @@ if [[ $EUID -ne 0 ]]; then
   exec sudo "$0" "$@"
 fi
 
-INFO=/etc/archinstall-info
-[[ -r "$INFO" ]] || { echo "Missing $INFO -- was this system installed by archinstall.sh?" >&2; exit 1; }
+INFO=/etc/arch-bootstrap-info
+[[ -r "$INFO" ]] || { echo "Missing $INFO -- was this system installed by arch-bootstrap?" >&2; exit 1; }
 # shellcheck source=/dev/null
 source "$INFO"
 
@@ -93,7 +93,7 @@ fi
 # ---------------------------------------------------------------------------
 if [[ "$ROOT_FS" == "btrfs" ]]; then
   section "btrfs subvolumes"
-  # subvolume:mountpoint -- same table as archinstall.sh
+  # subvolume:mountpoint -- same table as install.sh
   for entry in "@:/" "@home:/home" "@log:/var/log" "@pkg:/var/cache/pacman/pkg" \
                "@docker:/var/lib/docker" "@snapshots:/.snapshots" "@vm:$BTRFS_VM_DIR"; do
     name="${entry%%:*}" dir="${entry#*:}"

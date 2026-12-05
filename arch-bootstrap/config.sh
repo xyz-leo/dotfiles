@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Configuration for archinstall.sh — edit before running.
+# Configuration for install.sh — edit before running.
 # Leave DISK empty to auto-detect (only safe when the machine has a single disk).
 
 # --- Disk / partitioning ---
@@ -12,7 +12,7 @@ EFI_SIZE_MIB=1024        # fixed EFI partition size, in MiB
 ROOT_FS="ext4"
 
 # SWAP_MODE:
-#   auto  -> size derived from RAM (see swap_size_mib() in archinstall.sh)
+#   auto  -> size derived from RAM (see swap_size_mib() in install.sh)
 #   fixed -> use SWAP_SIZE_MIB below
 SWAP_MODE="auto"
 SWAP_SIZE_MIB=10240

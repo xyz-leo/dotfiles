@@ -1,6 +1,6 @@
 # What ends up installed on the system
 
-Summary of what exists on the system **after** `archinstall.sh` + `chroot-setup.sh` run successfully (default values from `config.sh`).
+Summary of what exists on the system **after** `install.sh` + `chroot-setup.sh` run successfully (default values from `config.sh`).
 
 ## Packages always installed
 
@@ -86,7 +86,7 @@ base linux linux-firmware networkmanager grub sudo vim nano git base-devel
 
 - `~/system_summary.md` — what this specific install has and where (generated at install time).
 - `~/system_check.sh` — read-only check that everything is in place (`~/system_check.sh`).
-- `/etc/archinstall-info` — install choices as `KEY=value`, read by the check script.
+- `/etc/arch-bootstrap-info` — install choices as `KEY=value`, read by the check script.
 
 ## One-line summary
 
