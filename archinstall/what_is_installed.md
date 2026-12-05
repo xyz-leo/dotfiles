@@ -13,6 +13,7 @@ base linux linux-firmware networkmanager grub sudo vim nano git base-devel
 | Condition | Package(s) added |
 |---|---|
 | UEFI boot | `efibootmgr` |
+| Root filesystem = btrfs | `btrfs-progs snapper snap-pac grub-btrfs inotify-tools` |
 | Intel CPU | `intel-ucode` |
 | AMD CPU | `amd-ucode` |
 | Running in VirtualBox | `virtualbox-guest-utils` |
@@ -32,8 +33,14 @@ base linux linux-firmware networkmanager grub sudo vim nano git base-devel
 - **UEFI**: GPT with ESP (FAT32, `EFI_SIZE_MIB`=1024 MiB) + swap + root (+ home).
 - **BIOS**: MBR, no ESP (GRUB in the MBR gap) + swap + root (+ home).
 - Swap: `auto` (sized from RAM) or fixed size (`SWAP_SIZE_MIB`, default 10240 MiB).
-- Root filesystem: `ext4` (`ROOT_FS`).
-- `/home`: separate partition only if `SEPARATE_HOME=true` (prompted at
+- Root filesystem: `ext4` (default) or `btrfs` (`ROOT_FS`, prompted at runtime).
+- **btrfs**: one partition with subvolumes `@` → `/`, `@home` → `/home`,
+  `@log` → `/var/log`, `@pkg` → `/var/cache/pacman/pkg`, `@docker` →
+  `/var/lib/docker`, `@vm` → `~/VirtualBox VMs` (no copy-on-write),
+  `@snapshots` → `/.snapshots` (symlink `/snapshots`). Mounted with
+  `noatime,compress=zstd`. On UEFI the ESP is mounted at `/efi`, so `/boot`
+  lives inside `@`. No separate `/home` partition.
+- `/home` (ext4 only): separate partition only if `SEPARATE_HOME=true` (prompted at
   runtime, default No). When enabled, root is sized to `ROOT_SIZE_MIB`
   (default 61440 MiB / 60 GiB) and `/home` takes all remaining space.
   Otherwise `/home` is just a directory on the root filesystem, which takes
@@ -43,6 +50,8 @@ base linux linux-firmware networkmanager grub sudo vim nano git base-devel
 
 - GRUB installed (`x86_64-efi` on UEFI, with `--removable` fallback if NVRAM is unavailable; `i386-pc` on BIOS).
 - `grub-mkconfig` generated into `/boot/grub/grub.cfg`.
+- btrfs: ESP at `/efi` (`--efi-directory=/efi`); grub-btrfs adds a
+  "snapshots" submenu; initramfs uses busybox hooks + `grub-btrfs-overlayfs`.
 
 ## System identity
 
@@ -65,6 +74,9 @@ base linux linux-firmware networkmanager grub sudo vim nano git base-devel
   `gdm`, KDE → `sddm`. None if minimal install.
 - If VirtualBox: `vboxservice` enabled.
 - If KVM/QEMU: `qemu-guest-agent` enabled.
+- If btrfs: `snapper-cleanup.timer` (keeps last `SNAPPER_NUMBER_LIMIT`=10
+  snapshots, pre/post every pacman run via snap-pac), `grub-btrfsd` (GRUB
+  menu follows new snapshots), `btrfs-scrub@-.timer` (monthly integrity check).
 
 ## One-line summary
 

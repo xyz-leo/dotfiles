@@ -11,6 +11,21 @@ source "$SCRIPT_DIR/config.sh"
 log()  { echo -e "\n==> $*"; }
 err()  { echo "ERROR: $*" >&2; }
 
+# btrfs layout: "subvolume:mountpoint", mounted in this order (@ must be
+# first, it becomes /). Everything except @ is kept OUT of snapper's
+# snapshots of /, so rolling the system back never touches your files,
+# logs, package cache, containers or VMs. @vm is created here too but is
+# mounted by chroot-setup.sh, since it lives under the user's home, which
+# doesn't exist until the user is created.
+BTRFS_SUBVOLS=(
+  "@:/"
+  "@home:/home"
+  "@log:/var/log"
+  "@pkg:/var/cache/pacman/pkg"
+  "@docker:/var/lib/docker"
+  "@snapshots:/.snapshots"
+)
+
 check_root() {
   [[ $EUID -eq 0 ]] || { err "Must run as root."; exit 1; }
 }
@@ -110,7 +125,47 @@ prompt_boot_mode() {
   fi
 }
 
+prompt_filesystem() {
+  if [[ "$AUTO_CONFIRM" != true ]]; then
+    local default=0
+    [[ "$ROOT_FS" == "btrfs" ]] && default=1
+
+    echo
+    echo "Root filesystem:"
+    echo "  0) ext4"
+    echo "  1) btrfs (subvolumes + snapper snapshots, bootable from GRUB)"
+    read -rp "Choice [0/1] (default: $default): " choice
+    choice="${choice:-$default}"
+
+    case "$choice" in
+      0) ROOT_FS="ext4" ;;
+      1) ROOT_FS="btrfs" ;;
+      *) err "Invalid choice '$choice'."; exit 1 ;;
+    esac
+  fi
+
+  case "$ROOT_FS" in
+    ext4|btrfs) ;;
+    *) err "Unsupported ROOT_FS: $ROOT_FS (use ext4 or btrfs)"; exit 1 ;;
+  esac
+
+  # On btrfs the ESP is mounted at /efi instead of /boot, so /boot (kernel +
+  # initramfs) lives inside the @ subvolume and is captured by every
+  # snapshot -- a rollback then always gets a kernel matching its modules.
+  if [[ "$ROOT_FS" == "btrfs" ]]; then
+    ESP_DIR="/efi"
+  else
+    ESP_DIR="/boot"
+  fi
+}
+
 prompt_separate_home() {
+  # btrfs: /home is the @home subvolume, which shares the free space with
+  # everything else -- a separate partition would only take that away.
+  if [[ "$ROOT_FS" == "btrfs" ]]; then
+    SEPARATE_HOME=false
+    return
+  fi
   [[ "$AUTO_CONFIRM" == true ]] && return
 
   read -rp "Create a separate /home partition? [y/N]: " ans
@@ -204,12 +259,23 @@ confirm_plan() {
   echo "  Disk:       $DISK (ALL DATA WILL BE ERASED)"
   echo "  Boot mode:  $BOOT_MODE"
   if [[ "$BOOT_MODE" == "uefi" ]]; then
-    echo "  EFI:        ${EFI_SIZE_MIB}MiB"
+    echo "  EFI:        ${EFI_SIZE_MIB}MiB, mounted at $ESP_DIR"
   fi
   echo "  Swap mode:  $SWAP_MODE"
   echo "  Root fs:    $ROOT_FS"
+  if [[ "$ROOT_FS" == "btrfs" ]]; then
+    local entry
+    echo "  Subvolumes: (mount options: $BTRFS_MOUNT_OPTS)"
+    for entry in "${BTRFS_SUBVOLS[@]}"; do
+      printf '              %-11s -> %s\n' "${entry%%:*}" "${entry#*:}"
+    done
+    printf '              %-11s -> %s (no copy-on-write)\n' "@vm" "$BTRFS_VM_DIR"
+    echo "  Snapshots:  snapper + snap-pac (keep $SNAPPER_NUMBER_LIMIT), grub-btrfs menu"
+  fi
   if [[ "$SEPARATE_HOME" == true ]]; then
     echo "  Root size:  ${ROOT_SIZE_MIB}MiB, /home gets the rest"
+  elif [[ "$ROOT_FS" == "btrfs" ]]; then
+    echo "  Home:       @home subvolume (shares space with /)"
   else
     echo "  Home:       none (/home lives on root)"
   fi
@@ -274,8 +340,8 @@ partition_disk() {
         mkpart ESP fat32 1MiB "${efi_end}MiB" \
         set 1 esp on \
         mkpart primary linux-swap "${efi_end}MiB" "${swap_end}MiB" \
-        mkpart primary ext4 "${swap_end}MiB" "${root_end}MiB" \
-        mkpart primary ext4 "${root_end}MiB" 100%
+        mkpart primary "$ROOT_FS" "${swap_end}MiB" "${root_end}MiB" \
+        mkpart primary "$ROOT_FS" "${root_end}MiB" 100%
 
       partprobe "$DISK"
       udevadm settle
@@ -290,7 +356,7 @@ partition_disk() {
         mkpart ESP fat32 1MiB "${efi_end}MiB" \
         set 1 esp on \
         mkpart primary linux-swap "${efi_end}MiB" "${swap_end}MiB" \
-        mkpart primary ext4 "${swap_end}MiB" 100%
+        mkpart primary "$ROOT_FS" "${swap_end}MiB" 100%
 
       partprobe "$DISK"
       udevadm settle
@@ -310,9 +376,9 @@ partition_disk() {
       parted --script "$DISK" \
         mklabel msdos \
         mkpart primary linux-swap 1MiB "${swap_end}MiB" \
-        mkpart primary ext4 "${swap_end}MiB" "${root_end}MiB" \
+        mkpart primary "$ROOT_FS" "${swap_end}MiB" "${root_end}MiB" \
         set 2 boot on \
-        mkpart primary ext4 "${root_end}MiB" 100%
+        mkpart primary "$ROOT_FS" "${root_end}MiB" 100%
 
       partprobe "$DISK"
       udevadm settle
@@ -324,7 +390,7 @@ partition_disk() {
       parted --script "$DISK" \
         mklabel msdos \
         mkpart primary linux-swap 1MiB "${swap_end}MiB" \
-        mkpart primary ext4 "${swap_end}MiB" 100% \
+        mkpart primary "$ROOT_FS" "${swap_end}MiB" 100% \
         set 2 boot on
 
       partprobe "$DISK"
@@ -341,17 +407,47 @@ format_partitions() {
   [[ "$BOOT_MODE" == "uefi" ]] && mkfs.fat -F32 "$EFI_PART"
   mkswap "$SWAP_PART"
   swapon "$SWAP_PART"
-  "mkfs.${ROOT_FS}" -F "$ROOT_PART"
+  if [[ "$ROOT_FS" == "btrfs" ]]; then
+    mkfs.btrfs -f "$ROOT_PART"   # btrfs forces with lowercase -f
+  else
+    "mkfs.${ROOT_FS}" -F "$ROOT_PART"
+  fi
   if [[ -n "$HOME_PART" ]]; then
     "mkfs.${ROOT_FS}" -F "$HOME_PART"
   fi
 }
 
+create_btrfs_subvolumes() {
+  log "Creating btrfs subvolumes"
+  # Mount the top level of the filesystem (no subvol= option) just long
+  # enough to create the subvolumes as its direct children.
+  mount "$ROOT_PART" /mnt
+  local entry
+  for entry in "${BTRFS_SUBVOLS[@]}"; do
+    btrfs subvolume create "/mnt/${entry%%:*}"
+  done
+  btrfs subvolume create /mnt/@vm
+  # +C = no copy-on-write. Set on the empty subvolume so every VM disk image
+  # created inside inherits it (CoW on big, randomly-written image files
+  # fragments them badly). Costs checksums/compression for those files only.
+  chattr +C /mnt/@vm
+  umount /mnt
+}
+
 mount_partitions() {
   log "Mounting partitions"
-  mount "$ROOT_PART" /mnt
+  if [[ "$ROOT_FS" == "btrfs" ]]; then
+    local entry name dir
+    for entry in "${BTRFS_SUBVOLS[@]}"; do
+      name="${entry%%:*}"
+      dir="${entry#*:}"
+      mount --mkdir -o "${BTRFS_MOUNT_OPTS},subvol=/${name}" "$ROOT_PART" "/mnt${dir%/}"
+    done
+  else
+    mount "$ROOT_PART" /mnt
+  fi
   if [[ "$BOOT_MODE" == "uefi" ]]; then
-    mount --mkdir "$EFI_PART" /mnt/boot
+    mount --mkdir "$EFI_PART" "/mnt${ESP_DIR}"
   fi
   if [[ -n "$HOME_PART" ]]; then
     mount --mkdir "$HOME_PART" /mnt/home
@@ -368,6 +464,8 @@ pacstrap_system() {
 
   local pkgs=(base linux linux-firmware networkmanager grub sudo vim nano git base-devel)
   [[ "$BOOT_MODE" == "uefi" ]] && pkgs+=(efibootmgr)
+  # inotify-tools: needed by grub-btrfsd to watch for new snapshots.
+  [[ "$ROOT_FS" == "btrfs" ]] && pkgs+=(btrfs-progs snapper snap-pac grub-btrfs inotify-tools)
   [[ -n "$microcode" ]] && pkgs+=("$microcode")
   [[ -n "$virt_pkgs" ]] && pkgs+=($virt_pkgs)
   [[ -n "$de_pkgs" ]] && pkgs+=($de_pkgs)
@@ -378,6 +476,12 @@ pacstrap_system() {
 genfstab_system() {
   log "Generating fstab"
   genfstab -U /mnt >> /mnt/etc/fstab
+  if [[ "$ROOT_FS" == "btrfs" ]]; then
+    # genfstab writes both subvolid=N and subvol=/@name. The id changes when
+    # a snapshot is restored as the new @, so mounting by id would keep
+    # booting the old one -- keep only the name.
+    sed -i -E 's/,subvolid=[0-9]+//; s/subvolid=[0-9]+,//' /mnt/etc/fstab
+  fi
 }
 
 prompt_passwords() {
@@ -408,6 +512,9 @@ DETECTED_VIRT='${DETECTED_VIRT}'
 BOOT_MODE='${BOOT_MODE}'
 DISK='${DISK}'
 DESKTOP_ENV='${DESKTOP_ENV}'
+ROOT_FS='${ROOT_FS}'
+ROOT_PART='${ROOT_PART}'
+ESP_DIR='${ESP_DIR}'
 EOF
 }
 
@@ -426,6 +533,7 @@ main() {
 
   prompt_install_type
   prompt_boot_mode
+  prompt_filesystem
   prompt_separate_home
 
   detect_disk
@@ -437,6 +545,7 @@ main() {
 
   partition_disk
   format_partitions
+  [[ "$ROOT_FS" == "btrfs" ]] && create_btrfs_subvolumes
   mount_partitions
   [[ "$UPDATE_KEYRING" == true ]] && update_keyring
   pacstrap_system

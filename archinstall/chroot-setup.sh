@@ -79,11 +79,78 @@ if ! visudo -cf /etc/sudoers.d/99-wheel; then
   exit 1
 fi
 
+setup_snapper() {
+  log "Configuring snapper for /"
+  # snapper's create-config insists on creating /.snapshots itself as a
+  # subvolume nested inside @. We want our top-level @snapshots there instead
+  # (so snapshots aren't inside the thing being snapshotted and survive a
+  # rollback of @), so: let snapper create its config, throw away the nested
+  # subvolume it made, and mount @snapshots back in its place (via fstab).
+  umount /.snapshots
+  rmdir /.snapshots
+  snapper --no-dbus -c root create-config /
+  btrfs subvolume delete /.snapshots
+  mkdir /.snapshots
+  mount /.snapshots
+  chmod 750 /.snapshots
+
+  # Only snap-pac's pre/post pacman snapshots (no hourly timeline ones),
+  # pruned down to the newest SNAPPER_NUMBER_LIMIT by snapper-cleanup.timer.
+  snapper --no-dbus -c root set-config \
+    "TIMELINE_CREATE=no" \
+    "NUMBER_LIMIT=${SNAPPER_NUMBER_LIMIT}"
+
+  # snapper hardcodes the hidden /.snapshots; this is the visible way in.
+  ln -sfn /.snapshots /snapshots
+}
+
+setup_vm_subvolume() {
+  log "Mounting @vm at $BTRFS_VM_DIR"
+  local uuid
+  uuid=$(blkid -s UUID -o value "$ROOT_PART")
+  mkdir -p "$BTRFS_VM_DIR"
+  mount -o "${BTRFS_MOUNT_OPTS},subvol=/@vm" "$ROOT_PART" "$BTRFS_VM_DIR"
+  # The subvolume's own root dir is what's visible once mounted, so it's the
+  # one that must belong to the user ("user:" = user's login group).
+  chown "${USERNAME}:" "$BTRFS_VM_DIR"
+  # fstab separates fields by whitespace: spaces in the path become \040.
+  printf 'UUID=%s\t%s\tbtrfs\t%s,subvol=/@vm\t0 0\n' \
+    "$uuid" "${BTRFS_VM_DIR// /\\040}" "$BTRFS_MOUNT_OPTS" >> /etc/fstab
+}
+
+setup_overlay_initramfs() {
+  log "Switching initramfs to the busybox (udev) hooks + grub-btrfs-overlayfs"
+  # Snapshots are read-only; booting one from the GRUB menu needs a writable
+  # layer on top (kept in RAM, discarded on reboot) or most services fail.
+  # grub-btrfs-overlayfs provides that, but it is a busybox-style hook that
+  # the default systemd-based initramfs never runs -- so swap systemd ->
+  # udev and sd-vconsole -> keymap consolefont (their busybox equivalents)
+  # and append the overlay hook. Only the HOOKS= line is touched.
+  sed -i -E '/^HOOKS=/{
+    s/\bsystemd\b/udev/
+    s/\bsd-vconsole\b/keymap consolefont/
+    s/\)/ grub-btrfs-overlayfs)/
+  }' /etc/mkinitcpio.conf
+  grep -E '^HOOKS=' /etc/mkinitcpio.conf
+  mkinitcpio -P
+}
+
+if [[ "$ROOT_FS" == "btrfs" ]]; then
+  setup_snapper
+  setup_vm_subvolume
+  setup_overlay_initramfs
+
+  log "Enabling snapper cleanup, grub-btrfsd and monthly scrub"
+  # btrfs-scrub@-.timer: "-" is the systemd-escaped form of "/".
+  systemctl enable snapper-cleanup.timer grub-btrfsd.service btrfs-scrub@-.timer
+fi
+
 log "Installing GRUB ($BOOT_MODE)"
 if [[ "$BOOT_MODE" == "uefi" ]]; then
-  if ! grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=GRUB; then
+  # ESP_DIR is /boot on ext4 and /efi on btrfs (see prompt_filesystem).
+  if ! grub-install --target=x86_64-efi --efi-directory="$ESP_DIR" --bootloader-id=GRUB; then
     log "Standard GRUB install failed, retrying with --removable (NVRAM likely unavailable, e.g. some VM firmwares)"
-    grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=GRUB --removable
+    grub-install --target=x86_64-efi --efi-directory="$ESP_DIR" --bootloader-id=GRUB --removable
   fi
 else
   grub-install --target=i386-pc "$DISK"

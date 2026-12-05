@@ -5,6 +5,10 @@
 # --- Disk / partitioning ---
 DISK=""                 # e.g. "/dev/sda" or "/dev/nvme0n1"; empty = auto-detect / prompt
 EFI_SIZE_MIB=1024        # fixed EFI partition size, in MiB
+
+# ROOT_FS: "ext4" or "btrfs". Default answer for the "Root filesystem" prompt;
+# used as-is when AUTO_CONFIRM is true. btrfs ignores SEPARATE_HOME (/home is
+# the @home subvolume instead) -- see the btrfs section below.
 ROOT_FS="ext4"
 
 # SWAP_MODE:
@@ -25,6 +29,17 @@ ROOT_SIZE_MIB=61440      # 60GiB; only used when SEPARATE_HOME=true
 HOSTNAME="arch"
 USERNAME="admin"
 USER_GROUPS="wheel,video,audio,storage"
+
+# --- btrfs (only used when ROOT_FS=btrfs) ---
+# Mount options for every subvolume. noatime: don't write on every file read.
+# compress=zstd: transparent compression (zstd level 3 by default).
+BTRFS_MOUNT_OPTS="noatime,compress=zstd"
+# How many snapper snapshots of / to keep. snap-pac takes 2 per pacman run
+# (pre + post), so 10 covers roughly the last 5 pacman runs.
+SNAPPER_NUMBER_LIMIT=10
+# Where the @vm subvolume (copy-on-write disabled, for VM disk images) is
+# mounted. Default = VirtualBox's default VM folder for USERNAME.
+BTRFS_VM_DIR="/home/${USERNAME}/VirtualBox VMs"
 
 # --- Locale / keyboard / timezone ---
 LOCALE_LANG="en_US.UTF-8"
