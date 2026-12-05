@@ -45,6 +45,17 @@ BTRFS_VM_DIR="/home/${USERNAME}/VirtualBox VMs"
 LOCALE_LANG="en_US.UTF-8"
 LOCALE_REGIONAL="en_US.UTF-8"   # used for LC_TIME, LC_MONETARY, LC_PAPER, LC_MEASUREMENT, LC_NAME, LC_ADDRESS, LC_TELEPHONE
 TIMEZONE="UTC"
+
+# Alternative preset offered by the "Locale / timezone" prompt.
+#   0 -> LOCALE_*/TIMEZONE above (default)
+#   1 -> ALT_* below for everything
+#   2 -> LOCALE_LANG above as system language, ALT_LOCALE_REGIONAL for
+#        formats (date, money, units...), ALT_TIMEZONE
+# Keymaps are not affected.
+ALT_LOCALE_LANG="pt_BR.UTF-8"
+ALT_LOCALE_REGIONAL="pt_BR.UTF-8"
+ALT_TIMEZONE="America/Sao_Paulo"
+
 KEYMAP_CONSOLE="us"
 KEYMAP_X11_LAYOUT="us"
 KEYMAP_X11_MODEL="pc105"

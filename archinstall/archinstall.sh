@@ -159,6 +159,34 @@ prompt_filesystem() {
   fi
 }
 
+prompt_locale() {
+  [[ "$AUTO_CONFIRM" == true ]] && return
+
+  echo
+  echo "Locale / timezone:"
+  echo "  0) $LOCALE_LANG, $TIMEZONE"
+  echo "  1) $ALT_LOCALE_LANG, $ALT_TIMEZONE"
+  echo "  2) $LOCALE_LANG system language, $ALT_LOCALE_REGIONAL formats (date, money, units), $ALT_TIMEZONE"
+  read -rp "Choice [0-2] (default: 0): " choice
+  choice="${choice:-0}"
+
+  case "$choice" in
+    0) ;;
+    1)
+      LOCALE_LANG="$ALT_LOCALE_LANG"
+      LOCALE_REGIONAL="$ALT_LOCALE_REGIONAL"
+      TIMEZONE="$ALT_TIMEZONE"
+      ;;
+    2)
+      # LANG (messages, menus) stays as is; only the LC_* categories that
+      # chroot-setup.sh fills from LOCALE_REGIONAL switch to the preset.
+      LOCALE_REGIONAL="$ALT_LOCALE_REGIONAL"
+      TIMEZONE="$ALT_TIMEZONE"
+      ;;
+    *) err "Invalid choice '$choice'."; exit 1 ;;
+  esac
+}
+
 prompt_separate_home() {
   # btrfs: /home is the @home subvolume, which shares the free space with
   # everything else -- a separate partition would only take that away.
@@ -515,6 +543,9 @@ DESKTOP_ENV='${DESKTOP_ENV}'
 ROOT_FS='${ROOT_FS}'
 ROOT_PART='${ROOT_PART}'
 ESP_DIR='${ESP_DIR}'
+LOCALE_LANG='${LOCALE_LANG}'
+LOCALE_REGIONAL='${LOCALE_REGIONAL}'
+TIMEZONE='${TIMEZONE}'
 EOF
 }
 
@@ -532,6 +563,7 @@ main() {
   check_internet
 
   prompt_install_type
+  prompt_locale
   prompt_boot_mode
   prompt_filesystem
   prompt_separate_home

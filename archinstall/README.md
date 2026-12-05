@@ -23,6 +23,7 @@ Live ISO (root)
  └─ archinstall.sh
       ├─ sanity checks: root / internet
       ├─ prompt: minimal or desktop-environment install (Cinnamon/GNOME/KDE)
+      ├─ prompt: locale/timezone (config values or pt_BR + São Paulo)
       ├─ prompt: BIOS or UEFI boot mode
       ├─ prompt: root filesystem, ext4 or btrfs
       ├─ prompt: separate /home partition? (ext4 only)
@@ -85,6 +86,12 @@ Live ISO (root)
    - **Install type**: `0` for minimal (no desktop environment), `1`
      Cinnamon, `2` GNOME (full), `3` KDE Plasma (full). Defaults to whatever
      `DESKTOP_ENV` is set to in `config.sh`.
+   - **Locale / timezone**: `0` (default) uses `LOCALE_LANG`,
+     `LOCALE_REGIONAL` and `TIMEZONE` from `config.sh`; `1` uses the
+     `ALT_*` preset (Brazilian Portuguese, `America/Sao_Paulo`); `2` keeps
+     the system language (`LOCALE_LANG`, English) but uses pt_BR formats
+     (date, currency, units…) and `America/Sao_Paulo`. Keymaps are not
+     changed.
    - **Boot mode**: `0` for BIOS, `1` for UEFI (default). Pick based on how
      this session actually booted — UEFI only if `/sys/firmware/efi/efivars`
      exists.
@@ -119,12 +126,13 @@ not refreshed, boot mode defaults to UEFI).
 | `HOSTNAME`, `USERNAME`, `USER_GROUPS` | System identity |
 | `LOCALE_LANG` / `LOCALE_REGIONAL` | Base locale vs. regional categories (time/money/paper/etc.) |
 | `TIMEZONE` | e.g. `UTC` |
+| `ALT_LOCALE_LANG` / `ALT_LOCALE_REGIONAL` / `ALT_TIMEZONE` | Options `1`/`2` of the locale prompt (default `pt_BR.UTF-8`, `America/Sao_Paulo`) |
 | `KEYMAP_CONSOLE` / `KEYMAP_X11_LAYOUT` / `KEYMAP_X11_MODEL` | TTY keymap vs. graphical (X11) keymap |
 | `DESKTOP_ENV` | `cinnamon`, `gnome`, `kde`, or `none` (headless) — default answer for the install-type prompt |
 | `BTRFS_MOUNT_OPTS` | Mount options for every btrfs subvolume (default `noatime,compress=zstd`) |
 | `SNAPPER_NUMBER_LIMIT` | How many snapshots of `/` snapper keeps (default 10 ≈ last 5 pacman runs) |
 | `BTRFS_VM_DIR` | Where the no-copy-on-write `@vm` subvolume is mounted (default VirtualBox's `~/VirtualBox VMs`) |
-| `AUTO_CONFIRM` | `true` skips *all* prompts (install type, boot mode, filesystem, separate /home, keyring update, confirmation) and runs unattended, defaulting to UEFI — use with care |
+| `AUTO_CONFIRM` | `true` skips *all* prompts (install type, locale, boot mode, filesystem, separate /home, keyring update, confirmation) and runs unattended, defaulting to UEFI — use with care |
 
 ## btrfs
 

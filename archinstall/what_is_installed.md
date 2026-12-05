@@ -58,6 +58,9 @@ base linux linux-firmware networkmanager grub sudo vim nano git base-devel
 - Hostname: `arch` (`HOSTNAME`), with `/etc/hosts` configured.
 - Timezone: `UTC` (`TIMEZONE`), hardware clock synced.
 - Locale: `en_US.UTF-8` for `LANG` and all `LC_*` (`LOCALE_LANG` / `LOCALE_REGIONAL`).
+- Or, if option `1` is picked at the locale prompt: `pt_BR.UTF-8` and
+  `America/Sao_Paulo` (`ALT_*` in `config.sh`); option `2`: English
+  `LANG`, `pt_BR.UTF-8` for the `LC_*` formats, `America/Sao_Paulo`.
 - Console keymap: `us` (`KEYMAP_CONSOLE`); X11 keymap: layout `us`, model `pc105` (only applied if a desktop is installed).
 
 ## Users and permissions
