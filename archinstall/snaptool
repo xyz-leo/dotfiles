@@ -79,14 +79,32 @@ valid_home_name() {
   [[ "$1" =~ ^@home-[0-9]{8}-[0-9]{6}$ ]] || die "'$1' is not a /home snapshot name (see: snaptool list)"
 }
 
+# snapper keeps every snapshot's metadata in @snapshots/<N>/info.xml
+# (type pre/post/single, date, description = the pacman command for
+# snap-pac). Used when snapper itself can't run, e.g. booted into a snapshot.
+xml_field() { sed -n "s:.*<$1>\(.*\)</$1>.*:\1:p" "$2" | head -1; }
+
+list_from_info() {
+  local dir="$1" n f type pre
+  printf '  %-4s %-6s %-5s %-19s %s\n' "#" "Type" "Pre#" "Date (UTC)" "Description"
+  while read -r n; do
+    f="$dir/$n/info.xml"
+    [[ -f "$f" ]] || { printf '  %-4s (no info.xml)\n' "$n"; continue; }
+    type=$(xml_field type "$f")
+    pre=$(xml_field pre_num "$f")
+    printf '  %-4s %-6s %-5s %-19s %s\n' "$n" "$type" "${pre:--}" \
+      "$(xml_field date "$f")" "$(xml_field description "$f")"
+  done < <(find "$dir" -mindepth 1 -maxdepth 1 -regex '.*/[0-9]+' -printf '%f\n' | sort -n)
+}
+
 cmd_list() {
   mount_top
   info "System snapshots (snapper)"
   # Fallback: snapper may not work while booted into a snapshot (overlay /);
   # the numbered folders in @snapshots are the same snapshots, minus details.
   if ! snapper -c root list 2>/dev/null; then
-    echo "  (snapper unavailable here -- raw snapshot numbers:)"
-    find "$TOP/@snapshots" -mindepth 1 -maxdepth 1 -printf '  %f\n' | sort -n
+    echo "  (snapper unavailable here -- reading each snapshot's info.xml)"
+    list_from_info "$TOP/@snapshots"
   fi
   echo
   info "/home snapshots"
