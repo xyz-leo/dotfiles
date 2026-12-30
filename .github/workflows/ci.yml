@@ -1,5 +1,5 @@
 # Static checks of the shell and Lua files, on every pull request and on main.
-# Nothing is executed: the installer partitions disks.
+# Nothing is executed.
 name: CI
 
 on:
@@ -30,10 +30,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install --no-install-recommends --yes zsh lua5.1
 
       - name: ShellCheck
-        run: |
-          shellcheck --severity=warning zsh-oh-my-zsh/install.sh
-          cd archinstall
-          shellcheck --severity=warning --external-sources archinstall.sh chroot-setup.sh
+        run: shellcheck --severity=warning zsh-oh-my-zsh/install.sh
 
       - name: Zsh syntax
         run: zsh -n zsh-oh-my-zsh/zshrc
