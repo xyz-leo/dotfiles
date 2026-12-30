@@ -369,7 +369,10 @@ pacstrap_system() {
   local pkgs=(base linux linux-firmware networkmanager grub sudo vim nano git base-devel)
   [[ "$BOOT_MODE" == "uefi" ]] && pkgs+=(efibootmgr)
   [[ -n "$microcode" ]] && pkgs+=("$microcode")
+  # Unquoted on purpose: each holds several package names, split into words.
+  # shellcheck disable=SC2206
   [[ -n "$virt_pkgs" ]] && pkgs+=($virt_pkgs)
+  # shellcheck disable=SC2206
   [[ -n "$de_pkgs" ]] && pkgs+=($de_pkgs)
 
   pacstrap -K /mnt "${pkgs[@]}"
