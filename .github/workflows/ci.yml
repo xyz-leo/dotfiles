@@ -1,0 +1,43 @@
+# Static checks of the shell and Lua files, on every pull request and on main.
+# Nothing is executed: the installer partitions disks.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a branch replaces the run in progress. On main every commit
+# has a group of its own, so each one gets a result.
+concurrency:
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Zsh and Lua
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends --yes zsh lua5.1
+
+      - name: ShellCheck
+        run: |
+          shellcheck --severity=warning zsh-oh-my-zsh/install.sh
+          cd archinstall
+          shellcheck --severity=warning --external-sources archinstall.sh chroot-setup.sh
+
+      - name: Zsh syntax
+        run: zsh -n zsh-oh-my-zsh/zshrc
+
+      # Neovim runs LuaJIT, which follows Lua 5.1.
+      - name: Lua syntax
+        run: find nvim -name '*.lua' -exec luac5.1 -p {} +
